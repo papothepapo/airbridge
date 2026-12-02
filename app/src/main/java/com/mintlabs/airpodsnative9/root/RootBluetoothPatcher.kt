@@ -1,8 +1,11 @@
 package com.mintlabs.airpodsnative9.root
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
+import androidx.core.content.ContextCompat
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -14,6 +17,11 @@ class RootBluetoothPatcher(context: Context) {
 
     @Synchronized
     fun ensurePatched(): String? {
+        if (usesBluetoothConnectForL2cap()) {
+            Log.d(TAG, "Android 12+ uses BLUETOOTH_CONNECT for L2CAP; root patch not required")
+            return null
+        }
+
         if (!isArm64()) {
             return "Root AAP patch only supports arm64-v8a on this build"
         }
@@ -92,6 +100,14 @@ class RootBluetoothPatcher(context: Context) {
     }
 
     private fun isArm64(): Boolean = Build.SUPPORTED_ABIS.any { it == "arm64-v8a" }
+
+    private fun usesBluetoothConnectForL2cap(): Boolean {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.BLUETOOTH_CONNECT
+            ) == PackageManager.PERMISSION_GRANTED
+    }
 
     private fun parsePid(output: String): Int? {
         val match = PID_PATTERN.find(output) ?: return null
