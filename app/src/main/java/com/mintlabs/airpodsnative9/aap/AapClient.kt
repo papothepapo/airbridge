@@ -9,10 +9,12 @@ import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.util.Log
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 @SuppressLint("MissingPermission")
 class AapClient(
@@ -289,7 +291,7 @@ class AapClient(
         callback.onDiagnostics("connecting", labelFor(device), null)
         val socket = socketFactory.createSocket(device, AAP_PSM)
         activeSocket = socket
-        socket.connect()
+        connectWithTimeout(socket)
         callback.onDiagnostics("handshaking", labelFor(device), null)
 
         writePacket(socket, HANDSHAKE_PACKET)
@@ -344,6 +346,26 @@ class AapClient(
             watchdog.interrupt()
             connectionReady = false
         }
+    }
+
+    private fun connectWithTimeout(socket: BluetoothSocket) {
+        val failure = AtomicReference<Throwable?>()
+        val connector = Thread({
+            try {
+                socket.connect()
+            } catch (error: Throwable) {
+                failure.set(error)
+            }
+        }, "AirPodsAapConnect").apply { isDaemon = true }
+
+        connector.start()
+        connector.join(CONNECT_TIMEOUT_MS)
+        if (connector.isAlive) {
+            closeQuietly(socket)
+            connector.join(1_000L)
+            throw SocketTimeoutException("AAP L2CAP connect timed out after ${CONNECT_TIMEOUT_MS}ms")
+        }
+        failure.get()?.let { throw it }
     }
 
     private fun writePacket(socket: BluetoothSocket, bytes: ByteArray) {
@@ -937,6 +959,7 @@ class AapClient(
 
         private const val CONNECTED_AUDIO_CACHE_MS = 4_000L
         private const val PROFILE_QUERY_TIMEOUT_MS = 800L
+        private const val CONNECT_TIMEOUT_MS = 8_000L
         private const val FIRST_PACKET_TIMEOUT_MS = 8_000L
         private const val INITIAL_RETRY_BACKOFF_MS = 5_000L
         private const val MAX_RETRY_BACKOFF_MS = 60_000L
